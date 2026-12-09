@@ -1,0 +1,62 @@
+name: audit-mutation
+
+# Mutation testing for the intmax-v3 audit engagement.
+# Question this answers: does the project's own per-PR soundness suite actually FAIL when a
+# security-critical circuit constraint is weakened? A surviving mutation is a blind spot.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mutation:
+        description: "mutation id"
+        required: true
+        default: "close_member_ge2"
+
+permissions:
+  contents: read
+
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup show
+          rustup component add rustfmt clippy
+          cargo --version && rustc --version
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+
+      - name: Apply the mutation
+        run: python3 .github/ci/audit-mutate.py "${{ inputs.mutation }}"
+
+      - name: Show the diff (must be exactly one line)
+        run: git diff --stat && git diff | head -40
+
+      - name: Build the fast suites
+        run: cargo test --release --locked --test burn_withdrawal_nullifier --no-run
+
+      - name: Soundness suites (the per-PR guarantee)
+        run: |
+          .github/ci/rust-test-guard.sh 5 0 -- cargo test --release --locked --test burn_withdrawal_nullifier
+          .github/ci/rust-test-guard.sh 5 0 -- cargo test --release --locked --test withdrawal_nullifier_canonicality
+          .github/ci/rust-test-guard.sh 3 0 -- cargo test --release --locked --test partial_withdrawal_exclusivity
+          .github/ci/rust-test-guard.sh 2 0 -- cargo test --release --locked --test nullifier_duplicate_insertion_poc
+
+      - name: Close / backing / signature validity suites
+        run: |
+          .github/ci/rust-test-guard.sh 2 0 -- cargo test --release --locked --test close_backing_codec
+          .github/ci/rust-test-guard.sh 2 0 -- cargo test --release --locked --test channel_backing_e2e
+          .github/ci/rust-test-guard.sh 2 0 -- cargo test --release --locked --test small_block_sig_validity
+
+      - name: Verdict
+        if: always()
+        run: echo "mutation=${{ inputs.mutation }} status=${{ job.status }}" | tee -a "$GITHUB_STEP_SUMMARY"
