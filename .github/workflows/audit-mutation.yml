@@ -60,6 +60,14 @@ jobs:
           cargo test --release --locked --test channel_backing_e2e
           cargo test --release --locked --test small_block_sig_validity
 
+      # The lib unit tests (inside src/**) are NOT part of the per-PR CI — the project moved them to
+      # nightly-heavy.yml on 2026-11-27. This step is what distinguishes "no test exists" from
+      # "the test exists in the other CI lane".
+      - name: In-crate unit tests for the mutated module
+        run: |
+          cargo test --release --locked --lib close_circuit
+          cargo test --release --locked --lib u256
+
       - name: Verdict
         if: always()
         run: echo "mutation=${{ inputs.mutation }} status=${{ job.status }}" | tee -a "$GITHUB_STEP_SUMMARY"
